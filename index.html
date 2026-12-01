@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>デジタル霧箱 — LLM-Driven Cloud Chamber</title>
+<meta name="description" content="Math.random() で済む霧箱シミュレーションを、毎ステップのLLM推論で駆動する計算資源の無駄遣い。">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <h1>デジタル霧箱<span class="en">LLM-DRIVEN CLOUD CHAMBER</span></h1>
+  <div class="tagline">1ステップ＝推論2回。<code>Math.random()</code> で済む物理を、全力の推論で。</div>
+</header>
+
+<main>
+  <!-- ===== 左ペイン：観測窓 ===== -->
+  <section class="pane">
+    <div class="pane-head">
+      <span>Observation Window</span>
+      <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">STANDBY</span></span>
+    </div>
+
+    <div class="controls">
+      <div class="field">
+        <label>推論エンジン</label>
+        <select id="backend">
+          <option value="mock">モック（疑似遅延付き乱数）</option>
+          <option value="llamacpp">llama-cpp-python</option>
+        </select>
+      </div>
+      <div class="field grow">
+        <label>モデル名</label>
+        <input type="text" id="model" spellcheck="false">
+      </div>
+      <div class="field">
+        <label>同時放出粒子数</label>
+        <div class="seg" id="nSeg">
+          <button data-n="1" class="on">1</button><button data-n="2">2</button><button data-n="3">3</button>
+        </div>
+      </div>
+      <button class="btn primary" id="runBtn">▶ 開始</button>
+      <button class="btn" id="resetBtn" title="メトリクスと飛跡をリセット">リセット</button>
+    </div>
+
+    <details class="adv">
+      <summary>詳細設定</summary>
+      <div class="grid">
+        <div class="field" style="grid-column: 1 / -1">
+          <label>エンドポイント</label>
+          <input type="text" id="endpoint" spellcheck="false">
+        </div>
+        <div class="field">
+          <label>temperature（揺らぎ）</label>
+          <div class="range-row"><input type="range" id="temp" min="0" max="1.5" step="0.05"><output id="tempOut"></output></div>
+        </div>
+        <div class="field">
+          <label>残像の長さ</label>
+          <div class="range-row"><input type="range" id="decay" min="0" max="1" step="0.05"><output id="decayOut"></output></div>
+        </div>
+        <div class="field">
+          <label>想定消費電力 (W)</label>
+          <input type="number" id="watt" min="1" step="1">
+        </div>
+        <div class="field">
+          <label>電気料金 (円/kWh)</label>
+          <input type="number" id="yen" min="0" step="0.1">
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <button class="btn" id="pingBtn">接続テスト</button>
+        </div>
+      </div>
+    </details>
+
+    <div class="chamber-wrap">
+      <div class="chamber" id="chamber">
+        <canvas id="cv" width="256" height="256"></canvas>
+        <div class="glass"></div>
+        <div class="hud tl">UINT8 SPACE 256×256<br><span id="hudBackend">ENGINE: MOCK</span></div>
+        <div class="hud tr"><span class="rec" id="rec">● OBSERVING</span><br><span id="hudFrozen">t_phys = 0.000 s</span></div>
+        <div class="hud bl">SOURCE: U-238 @ (128,128)</div>
+        <div class="hud br" id="hudParticles">PARTICLES: 0</div>
+      </div>
+      <div class="legend">
+        <span><i style="width:16px;height:4px;background:#f2f8ff"></i>α線：太く短い（Bragg peak 付き）</span>
+        <span><i style="width:16px;height:1px;background:#9fb6c8"></i>β線：細く長く曲がる</span>
+        <span><i style="width:8px;height:8px;border-radius:50%;background:var(--heat)"></i>推論待ち（物理時間停止中）</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 右ペイン：計算資源浪費モニター ===== -->
+  <section class="pane monitor">
+    <div class="pane-head"><span>Compute Waste Monitor</span><span id="inflight">IN-FLIGHT 0</span></div>
+    <div class="metrics">
+      <div class="metric"><div class="k">累計APIリクエスト</div><div class="v" id="mReq">0</div></div>
+      <div class="metric"><div class="k">累計消費トークン</div><div class="v" id="mTok">0</div></div>
+      <div class="metric hot"><div class="k">1px移動あたり推論時間</div><div class="v" id="mMsPx">—<small>ms/px</small></div></div>
+      <div class="metric"><div class="k">平均レイテンシ</div><div class="v" id="mLat">—<small>ms</small></div></div>
+      <div class="metric bad"><div class="k">計算ミス（散乱）率</div><div class="v" id="mScat">—<small>%</small></div></div>
+      <div class="metric"><div class="k">オーバーフロー / 観測不能</div><div class="v" id="mOvf">0 / 0</div></div>
+      <div class="metric hot"><div class="k">推定消費電力量</div><div class="v" id="mWh">0<small>Wh</small></div></div>
+      <div class="metric hot"><div class="k">推定電気代</div><div class="v" id="mYen">¥0</div></div>
+      <div class="metric wide"><div class="k">Math.random() 比（1回あたり 約10ns として）</div><div class="v" id="mRatio">—</div></div>
+    </div>
+    <div class="spark-wrap">
+      <div class="k"><span>推論レイテンシ（直近120リクエスト）</span><span id="sparkMax"></span></div>
+      <canvas id="spark" width="600" height="108"></canvas>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+
+<footer>
+  モックモードはLLMを一切使わず、疑似遅延と「それっぽい計算ミス」を乱数で再現します（GitHub Pages でそのまま動きます）。<br>
+  実機モードは <code>uv run server/serve.py</code>（llama-cpp-python）を起動してから切り替えてください。詳しくは README を参照。
+</footer>
+
+<script src="js/app.js"></script>
+</body>
+</html>

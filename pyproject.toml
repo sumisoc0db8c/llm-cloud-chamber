@@ -1,0 +1,13 @@
+[project]
+name = "llm-cloud-chamber"
+version = "0.1.0"
+description = "デジタル霧箱 用のローカル推論サーバー（llama-cpp-python）"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "llama-cpp-python[server]>=0.3",
+    "huggingface_hub",
+]
+
+[tool.uv]
+package = false
